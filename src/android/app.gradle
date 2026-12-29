@@ -4,6 +4,12 @@ repositories {
 }
 
 dependencies {
-    implementation("com.movableink.sdk:inked:2.2.0")
-    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.6.20'
+    implementation("com.movableink.sdk:inked:3.0.1") {
+        // inked declares okhttp3:logging-interceptor but never uses it. That artifact ships
+        // META-INF/versions/9/OSGI-INF/MANIFEST.MF, which collides with org.jspecify:jspecify
+        // (pulled in by cordova-android) and breaks mergeDebugJavaResource in every app.
+        exclude group: "com.squareup.okhttp3", module: "logging-interceptor"
+    }
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.6.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.0")
 }

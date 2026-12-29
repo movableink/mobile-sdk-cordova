@@ -1,10 +1,13 @@
 
 package com.movableink.app
 
+import android.app.Activity
 import android.content.Intent
-import android.util.Log
-import com.movableink.app.*
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.movableink.inked.MIClient
+import com.movableink.inked.inAppMessage.MovableInAppClient
+import kotlinx.coroutines.launch
 import org.apache.cordova.CallbackContext
 import org.apache.cordova.CordovaInterface
 import org.apache.cordova.CordovaPlugin
@@ -63,6 +66,9 @@ class MovablePlugin : CordovaPlugin() {
       }
       SET_MIU -> {
         return setMiu(args)
+      }
+      RESOLVE_URL -> {
+        return resolveUrl(args, callbackContext)
       }
       ORDER_COMPLETED -> {
         return orderCompleted(args, callbackContext)
@@ -125,6 +131,23 @@ class MovablePlugin : CordovaPlugin() {
     return true
   }
 
+  private fun resolveUrl(parameters: JSONArray, callbackContext: CallbackContext): Boolean {
+    val url = parameters.optString(0)
+    if (url.isNullOrEmpty()) {
+      callbackContext.error("Invalid URL")
+      return true
+    }
+
+    MIClient.resolveUrlAsync(url) { resolved ->
+      if (resolved != null) {
+        callbackContext.success(resolved)
+      } else {
+        callbackContext.error("Unable to resolve URL")
+      }
+    }
+    return true
+  }
+
   private fun orderCompleted(parameters: JSONArray, callbackContext: CallbackContext): Boolean {
     val properties = parameters.readProperties()
     MIClient.orderCompleted(properties)
@@ -173,11 +196,6 @@ class MovablePlugin : CordovaPlugin() {
     return true
   }
 
-  private fun identifyUser(): Boolean {
-    MIClient.identifyUser()
-    return true
-  }
-
   private fun lastResolvedUrl(callbackContext: CallbackContext): Boolean {
     val url = MIClient.retrieveStoredDeepLink()
     val result = PluginResult(PluginResult.Status.OK, url)
@@ -188,11 +206,12 @@ class MovablePlugin : CordovaPlugin() {
   }
 
   private fun checkPasteboardOnInstall(callbackContext: CallbackContext): Boolean {
-    val url = MIClient.checkPasteboardOnInstall()
-    val result = PluginResult(PluginResult.Status.OK, url)
-    result.keepCallback = false
+    MIClient.checkPasteboardOnInstall { url ->
+      val result = PluginResult(PluginResult.Status.OK, url)
+      result.keepCallback = false
 
-    callbackContext.sendPluginResult(result)
+      callbackContext.sendPluginResult(result)
+    }
     return true
   }
 
@@ -203,18 +222,26 @@ class MovablePlugin : CordovaPlugin() {
       e.printStackTrace()
       return true
     }
-    url?.let { urlToDisplay ->
-      MIClient.showInAppBrowser(
-        getActivity(),
-        urlToDisplay,
-        listener = object : MovableInAppClient.OnUrlLoadingListener {
-          override fun onButtonClicked(value: String) {
-            result.keepCallback = false
+    val activity = getActivity()
+    if (url.isNullOrEmpty() || activity !is LifecycleOwner) {
+      callbackContext.error("Unable to show in-app message")
+      return true
+    }
 
-            callbackContext.sendPluginResult(value)
-          }
-        },
-      )
+    activity.lifecycleScope.launch {
+      try {
+        MIClient.showInAppBrowser(
+          activity,
+          url,
+          listener = object : MovableInAppClient.OnUrlLoadingListener {
+            override fun onButtonClicked(value: String) {
+              callbackContext.success(value)
+            }
+          },
+        )
+      } catch (e: Exception) {
+        callbackContext.error(e.message)
+      }
     }
     return true
   }
@@ -227,7 +254,7 @@ class MovablePlugin : CordovaPlugin() {
       return true
     }
 
-    val eventProperties = parameters.readProperties()
+    val eventProperties = parameters.readProperties(1)
     if (eventName.isNullOrEmpty()) {
       return true
     }
@@ -241,25 +268,26 @@ class MovablePlugin : CordovaPlugin() {
     return true
   }
 
-  private fun setValidPasteboardValues(values: JSONArray) {
-    MIClient.validPasteboardValues(toList(values))
+  private fun setValidPasteboardValues(parameters: JSONArray) {
+    val values = parameters.optJSONArray(0) ?: return
+    MIClient.validPasteboardValues(toList(values).filterIsInstance<String>())
   }
 
   private fun setAppInstallEventEnabled(parameters: JSONArray) {
-    val enabled: Boolean? = try {
-      parameters.getString(0)
+    val enabled: Boolean = try {
+      parameters.getBoolean(0)
     } catch (e: JSONException) {
       e.printStackTrace()
-      return true
+      return
     }
 
     MIClient.appInstallEventEnabled(enabled)
   }
 
-  private fun JSONArray.readProperties(): Map<String, Any?> {
+  private fun JSONArray.readProperties(index: Int = 0): Map<String, Any?> {
     val map = HashMap<String, Any?>()
     try {
-      val jsonString = this.getString(0)
+      val jsonString = this.getString(index)
       val jsonObject = JSONObject(jsonString)
       return jsonObject.toMap()
     } catch (e: Exception) {
